@@ -1,5 +1,7 @@
 package io.github.codestring.aegisbugle.adapter.out;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.codestring.aegisbugle.TestEvent;
 import io.github.codestring.aegisbugle.application.core.model.AlertEvent;
 import io.github.codestring.aegisbugle.application.core.model.AlertSeverity;
@@ -34,9 +36,11 @@ class KafkaPublisherTest {
 
     private KafkaPublisher kafkaPublisher;
 
+    private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
+
     @BeforeEach
     void setUp() {
-        kafkaPublisher = new KafkaPublisher(kafkaTemplate);
+        kafkaPublisher = new KafkaPublisher(kafkaTemplate, objectMapper);
     }
 
     @Test
@@ -60,7 +64,31 @@ class KafkaPublisherTest {
     }
 
     @Test
-    void shouldSendGenericEventToKafka() {
+    void shouldSendAlertEventAsJsonAndKeepItsAlertId() throws Exception {
+        // Given
+        AlertEvent alertEvent = AlertEvent.builder()
+                .alertId("alert-123")
+                .serviceName("test-service")
+                .errorCode("ERR_001")
+                .errorMessage("Test error")
+                .severity(AlertSeverity.HIGH)
+                .timestamp(LocalDateTime.now().toInstant(ZoneOffset.UTC))
+                .build();
+
+        // When
+        kafkaPublisher.sendAlert(alertEvent, "test-topic");
+
+        // Then
+        verify(kafkaTemplate).send(topicCaptor.capture(), messageCaptor.capture());
+        JsonNode json = objectMapper.readTree(messageCaptor.getValue());
+        assertThat(json.get("alert_id").asText()).isEqualTo("alert-123");
+        assertThat(json.get("service_name").asText()).isEqualTo("test-service");
+        assertThat(json.get("error_code").asText()).isEqualTo("ERR_001");
+        assertThat(json.get("severity").asText()).isEqualTo("HIGH");
+    }
+
+    @Test
+    void shouldSendGenericEventToKafka() throws Exception {
         // Given
         TestEvent testEvent = new TestEvent("test-id", "test-data");
         String topic = "generic-topic";
@@ -72,6 +100,7 @@ class KafkaPublisherTest {
         verify(kafkaTemplate, times(1)).send(topicCaptor.capture(), messageCaptor.capture());
 
         assertThat(topicCaptor.getValue()).isEqualTo(topic);
+        assertThat(objectMapper.readTree(messageCaptor.getValue()).isObject()).isTrue();
     }
 
     @Test
@@ -107,5 +136,14 @@ class KafkaPublisherTest {
 
         // Then
         verify(kafkaTemplate).send(isNull(), anyString());
+    }
+
+    @Test
+    void shouldIgnoreRoutingKeyForGenericEvent() throws Exception {
+        kafkaPublisher.sendAlert(new TestEvent("test-id", "test-data"), "generic-topic", "ignored.routing.key");
+
+        verify(kafkaTemplate).send(topicCaptor.capture(), messageCaptor.capture());
+        assertThat(topicCaptor.getValue()).isEqualTo("generic-topic");
+        assertThat(objectMapper.readTree(messageCaptor.getValue()).get("id").asText()).isEqualTo("test-id");
     }
 }

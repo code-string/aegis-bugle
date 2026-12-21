@@ -1,6 +1,10 @@
 package io.github.codestring.aegisbugle.integration;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.codestring.aegisbugle.RabbitMqTestConfig;
+import io.github.codestring.aegisbugle.TestEvent;
+import io.github.codestring.aegisbugle.application.port.out.BuglePublisher;
 import io.github.codestring.aegisbugle.adapter.out.RabbitMqPublisher;
 import io.github.codestring.aegisbugle.adapter.out.mapper.AlertMapperImpl;
 import io.github.codestring.aegisbugle.application.core.model.AlertEvent;
@@ -61,6 +65,42 @@ class RabbitMQIntegrationTest {
     @Autowired
     private RabbitAdmin rabbitAdmin;
 
+    @Autowired
+    private BuglePublisher buglePublisher;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    private String declareBoundQueue(String exchangeName, String routingKey) {
+        String queueName = "test-queue-" + UUID.randomUUID();
+        Queue queue = new Queue(queueName, false, false, true);
+        rabbitAdmin.declareQueue(queue);
+        DirectExchange exchange = new DirectExchange(exchangeName);
+        rabbitAdmin.declareExchange(exchange);
+        rabbitAdmin.declareBinding(BindingBuilder.bind(queue).to(exchange).with(routingKey));
+        return queueName;
+    }
+
+    @Test
+    void shouldPublishGenericEventWithRoutingKeyAsJson() {
+        // Given
+        String queueName = declareBoundQueue("generic-exchange", "orders.created");
+
+        // When: through the port, exactly as an application would call it
+        buglePublisher.sendAlert(new TestEvent("order-42", "created"), "generic-exchange", "orders.created");
+
+        // Then
+        await().atMost(10, TimeUnit.SECONDS).untilAsserted(() -> {
+            Message message = rabbitTemplate.receive(queueName, 1000);
+            assertThat(message).isNotNull();
+            JsonNode body = objectMapper.readTree(message.getBody());
+            assertThat(body.isObject()).isTrue();
+            assertThat(body.get("id").asText()).isEqualTo("order-42");
+            assertThat(body.get("data").asText()).isEqualTo("created");
+            assertThat(message.getMessageProperties().getContentType()).isEqualTo(MessageProperties.CONTENT_TYPE_JSON);
+        });
+    }
+
 
     @Test
     void shouldPublishMessageToRabbitMQ() {
@@ -99,6 +139,8 @@ class RabbitMQIntegrationTest {
             String messageBody = new String(message.getBody());
             assertThat(messageBody).contains("rabbitmq-test-service");
             assertThat(messageBody).contains("ERR_RMQ_001");
+            // A JSON object, not a JSON-encoded string
+            assertThat(objectMapper.readTree(message.getBody()).get("error_code").asText()).isEqualTo("ERR_RMQ_001");
         });
     }
 }

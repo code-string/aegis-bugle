@@ -13,7 +13,7 @@
 
     <groupId>io.github.code-string</groupId>
     <artifactId>aegis-bugle-spring-boot-starter</artifactId>
-    <version>0.0.1-SNAPSHOT</version>
+    <version>1.0.0</version>
     <name>aegis-bugle</name>
     <description>Spring Boot starter for seamless multi-broker messaging (Kafka, Pulsar, RabbitMQ)</description>
     <packaging>jar</packaging>
@@ -112,6 +112,12 @@
         <dependency>
             <groupId>com.fasterxml.jackson.datatype</groupId>
             <artifactId>jackson-datatype-jsr310</artifactId>
+        </dependency>
+
+        <!-- Used by the core classes; previously only arrived transitively via the optional Pulsar client -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-lang3</artifactId>
         </dependency>
 
         <dependency>

@@ -1,6 +1,8 @@
 package io.github.codestring.aegisbugle.adapter.out;
 
-import io.github.codestring.aegisbugle.application.core.BugleAlertException;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.codestring.aegisbugle.application.core.PublishException;
 import io.github.codestring.aegisbugle.application.core.model.AlertEvent;
 import io.github.codestring.aegisbugle.application.port.out.BuglePublisher;
 import lombok.RequiredArgsConstructor;
@@ -11,12 +13,12 @@ import org.springframework.kafka.core.KafkaTemplate;
  * KafkaPublisher publishes alert events to a Kafka topic using Spring's KafkaTemplate.
  * <p>
  * Responsibilities:
- * - Ensures AlertEvent has a generated alertId before publishing.
+ * - Serializes events to JSON with the configured ObjectMapper before publishing.
  * - Logs publishing actions for observability.
- * - Supports sending both AlertEvent and generic event payloads via toString() serialization.
  * <p>
  * Notes:
- * - If alertId generation fails, a RuntimeException is thrown wrapping BugleAlertException.
+ * - The alertId is expected to be set by the caller (BugleAlertService assigns it).
+ * - If serialization fails, a PublishException is thrown.
  *
  * @see io.github.codestring.aegisbugle.application.port.out.BuglePublisher
  * @see org.springframework.kafka.core.KafkaTemplate
@@ -27,39 +29,39 @@ import org.springframework.kafka.core.KafkaTemplate;
 public class KafkaPublisher implements BuglePublisher {
 
     private final KafkaTemplate<String, String> kafkaTemplate;
+    private final ObjectMapper objectMapper;
 
     /**
-     * Publishes an AlertEvent to the given Kafka topic.
-     * <p>
-     * Steps:
-     * - Generates and sets the alertId on the event; wraps any BugleAlertException in a RuntimeException.
-     * - Logs the publish action for observability.
-     * - Sends the event payload via KafkaTemplate using event.toString() serialization.
+     * Publishes an AlertEvent to the given Kafka topic as a JSON payload.
      *
-     * @param event the alert event to publish; must have a valid serviceName for ID generation
+     * @param event the alert event to publish
      * @param topic the Kafka topic to which the event is sent
-     * @throws RuntimeException if alertId generation fails
+     * @throws PublishException if the event cannot be serialized
      */
-
     @Override
     public void sendAlert(AlertEvent event, String topic) {
-        try {
-            event.setAlertId();
-        } catch (BugleAlertException e) {
-            throw new RuntimeException(e);
-        }
         log.info("Sending alert to topic {}", topic);
-        kafkaTemplate.send(topic, event.toString());
+        kafkaTemplate.send(topic, toJson(event));
     }
 
     /**
-     * Publish a generic event to a Kafka topic.
+     * Publishes a generic event to a Kafka topic as a JSON payload.
      *
+     * @param event the event to publish
+     * @param topic the Kafka topic to which the event is sent
+     * @throws PublishException if the event cannot be serialized
      */
-
     @Override
     public <T> void sendAlert(T event, String topic) {
         log.info("Sending alert to topic with generics {}", topic);
-        kafkaTemplate.send(topic, event.toString());
+        kafkaTemplate.send(topic, toJson(event));
+    }
+
+    private String toJson(Object event) {
+        try {
+            return objectMapper.writeValueAsString(event);
+        } catch (JsonProcessingException e) {
+            throw new PublishException("Error serializing message for Kafka publication", e);
+        }
     }
 }

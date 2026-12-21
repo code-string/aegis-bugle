@@ -20,11 +20,68 @@ Add the dependency to your `pom.xml`:
 <dependency>
     <groupId>io.github.code-string</groupId>
     <artifactId>aegis-bugle-spring-boot-starter</artifactId>
-    <version>0.0.1-SNAPSHOT</version>
+    <version>1.0.0</version>
 </dependency>
 ```
 
 You will also need to include the specific client library for your chosen broker (e.g., `spring-kafka`, `spring-boot-starter-pulsar`, or `spring-boot-starter-amqp`).
+
+Where Maven finds the artifact depends on where it is hosted.
+
+### From Maven Central
+
+No extra setup is needed: Maven Central is Maven's default repository. Add the dependency above with a released version, such as `1.0.0`, not a `-SNAPSHOT` version.
+
+Snapshot versions are not served from the main Central repository. To use one, add the Central snapshots repository to your `pom.xml`:
+
+```xml
+<repositories>
+    <repository>
+        <id>central-snapshots</id>
+        <url>https://central.sonatype.com/repository/maven-snapshots/</url>
+        <releases><enabled>false</enabled></releases>
+        <snapshots><enabled>true</enabled></snapshots>
+    </repository>
+</repositories>
+```
+
+### From GitHub Packages
+
+GitHub Packages requires authentication to download Maven packages, even public ones.
+
+1. Create a GitHub personal access token (classic) with the `read:packages` scope.
+
+2. Add your credentials to `~/.m2/settings.xml`. The server `id` must match the repository `id` in step 3:
+
+   ```xml
+   <settings>
+       <servers>
+           <server>
+               <id>github-aegis-bugle</id>
+               <username>YOUR_GITHUB_USERNAME</username>
+               <password>${env.GITHUB_TOKEN}</password>
+           </server>
+       </servers>
+   </settings>
+   ```
+
+   Then export the token in your shell (`export GITHUB_TOKEN=...`). Never commit a token to your project.
+
+3. Add the repository to your project's `pom.xml`:
+
+   ```xml
+   <repositories>
+       <repository>
+           <id>github-aegis-bugle</id>
+           <url>https://maven.pkg.github.com/code-string/aegis-bugle</url>
+           <snapshots><enabled>true</enabled></snapshots>
+       </repository>
+   </repositories>
+   ```
+
+4. Add the dependency shown above. Both release and `-SNAPSHOT` versions can be downloaded from GitHub Packages.
+
+In GitHub Actions you can usually use the built-in `GITHUB_TOKEN` instead of a personal token. This works if the package grants your repository read access (package settings → *Manage Actions access*) and the workflow has `permissions: packages: read`.
 
 ## Configuration
 
@@ -123,3 +180,32 @@ public class MyService {
 }
 ```
 
+
+### Publishing Custom Events
+
+Inject `BuglePublisher` to publish any object. It is serialized as JSON.
+
+```java
+import io.github.codestring.aegisbugle.application.port.out.BuglePublisher;
+
+@Service
+@RequiredArgsConstructor
+public class OrderEvents {
+
+    private final BuglePublisher publisher;
+
+    public void orderCreated(OrderCreated event) {
+        publisher.sendAlert(event, "orders", "orders.created");
+    }
+}
+```
+
+The same call works with every broker:
+
+| Broker   | `"orders"` (second argument)                                          | `"orders.created"` (third argument) |
+|----------|-----------------------------------------------------------------------|-------------------------------------|
+| Kafka    | Topic                                                                 | Ignored                             |
+| Pulsar   | Topic                                                                 | Ignored                             |
+| RabbitMQ | Exchange (`null` uses `aegis.bugle.rabbitmq.default-exchange`)        | Routing key (required)              |
+
+The two-argument form `sendAlert(event, topic)` also works on Kafka and Pulsar. RabbitMQ cannot publish without a routing key, so there this form only accepts an `AlertEvent`, which carries its own routing key. Any other event throws `UnsupportedOperationException`.

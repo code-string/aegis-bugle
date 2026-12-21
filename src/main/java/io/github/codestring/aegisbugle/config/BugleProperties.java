@@ -4,7 +4,6 @@ import io.github.codestring.aegisbugle.application.core.model.BrokerType;
 import io.github.codestring.aegisbugle.application.core.model.Environment;
 import jakarta.validation.constraints.NotEmpty;
 import lombok.*;
-import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
@@ -50,8 +49,9 @@ public class BugleProperties {
     @AllArgsConstructor
     public static class Kafka{
         private String bootstrapServers = "localhost:9092";
-        private String keySerializer = StringSerializer.class.getName();
-        private String valueSerializer = StringSerializer.class.getName();
+        // Class names as plain strings: kafka-clients is optional and may be absent.
+        private String keySerializer = "org.apache.kafka.common.serialization.StringSerializer";
+        private String valueSerializer = "org.apache.kafka.common.serialization.StringSerializer";
     }
 
     @Setter

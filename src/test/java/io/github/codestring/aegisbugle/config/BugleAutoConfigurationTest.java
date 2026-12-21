@@ -13,7 +13,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.support.converter.MessageConverter;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.amqp.RabbitAutoConfiguration;
+import org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration;
+import org.springframework.boot.autoconfigure.pulsar.PulsarAutoConfiguration;
+import org.springframework.boot.context.annotation.ImportCandidates;
+import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
@@ -25,6 +31,14 @@ class BugleAutoConfigurationTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(BugleAutoConfiguration.class));
+
+    @Test
+    void shouldBeRegisteredForSpringBootAutoConfigurationDiscovery() {
+        // Spring Boot only discovers auto-configurations listed in
+        // META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
+        assertThat(ImportCandidates.load(AutoConfiguration.class, getClass().getClassLoader()))
+                .contains(BugleAutoConfiguration.class.getName());
+    }
 
 
     @Test
@@ -175,6 +189,141 @@ class BugleAutoConfigurationTest {
                     assertThat(context).doesNotHaveBean(RabbitTemplate.class);
                     assertThat(context).doesNotHaveBean(PulsarClient.class);
                     assertThat(context).doesNotHaveBean(NoOpPublisher.class);
+                });
+    }
+
+    // --- Only one broker library on the classpath -------------------------------------------
+
+    private static final FilteredClassLoader WITHOUT_KAFKA =
+            new FilteredClassLoader("org.springframework.kafka.", "org.apache.kafka.");
+    private static final FilteredClassLoader WITHOUT_PULSAR =
+            new FilteredClassLoader("org.apache.pulsar.", "org.springframework.pulsar.");
+    private static final FilteredClassLoader WITHOUT_RABBIT =
+            new FilteredClassLoader("org.springframework.amqp.", "com.rabbitmq.");
+
+    private static FilteredClassLoader onlyKafka() {
+        return new FilteredClassLoader("org.apache.pulsar.", "org.springframework.pulsar.",
+                "org.springframework.amqp.", "com.rabbitmq.");
+    }
+
+    private static FilteredClassLoader onlyRabbit() {
+        return new FilteredClassLoader("org.springframework.kafka.", "org.apache.kafka.",
+                "org.apache.pulsar.", "org.springframework.pulsar.");
+    }
+
+    private static FilteredClassLoader onlyPulsar() {
+        return new FilteredClassLoader("org.springframework.kafka.", "org.apache.kafka.",
+                "org.springframework.amqp.", "com.rabbitmq.");
+    }
+
+    @Test
+    void shouldWorkWithOnlyKafkaOnClasspath() {
+        contextRunner
+                .withClassLoader(onlyKafka())
+                .withPropertyValues("aegis.bugle.service-name=testApp", "aegis.bugle.broker-type=kafka")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(KafkaPublisher.class);
+                    assertThat(context).hasSingleBean(BugleAlertService.class);
+                });
+    }
+
+    @Test
+    void shouldWorkWithOnlyRabbitMqOnClasspath() {
+        contextRunner
+                .withClassLoader(onlyRabbit())
+                .withPropertyValues("aegis.bugle.service-name=testApp", "aegis.bugle.broker-type=rabbitmq")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(RabbitMqPublisher.class);
+                    assertThat(context).hasSingleBean(BugleAlertService.class);
+                });
+    }
+
+    @Test
+    void shouldWorkWithOnlyPulsarOnClasspath() {
+        contextRunner
+                .withClassLoader(onlyPulsar())
+                .withPropertyValues("aegis.bugle.service-name=testApp", "aegis.bugle.broker-type=pulsar")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(PulsarPublisher.class);
+                    assertThat(context).hasSingleBean(BugleAlertService.class);
+                });
+    }
+
+    @Test
+    void shouldFailFastWhenConfiguredBrokerLibraryIsMissing() {
+        contextRunner
+                .withClassLoader(WITHOUT_KAFKA)
+                .withPropertyValues("aegis.bugle.service-name=testApp", "aegis.bugle.broker-type=kafka")
+                .run(context -> assertThat(context).getFailure()
+                        .rootCause()
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("aegis.bugle.broker-type is KAFKA")
+                        .hasMessageContaining("org.springframework.kafka:spring-kafka"));
+
+        contextRunner
+                .withClassLoader(WITHOUT_RABBIT)
+                .withPropertyValues("aegis.bugle.service-name=testApp", "aegis.bugle.broker-type=rabbitmq")
+                .run(context -> assertThat(context).getFailure()
+                        .rootCause()
+                        .hasMessageContaining("spring-boot-starter-amqp"));
+
+        contextRunner
+                .withClassLoader(WITHOUT_PULSAR)
+                .withPropertyValues("aegis.bugle.service-name=testApp", "aegis.bugle.broker-type=pulsar")
+                .run(context -> assertThat(context).getFailure()
+                        .rootCause()
+                        .hasMessageContaining("spring-boot-starter-pulsar"));
+    }
+
+    // --- Alongside Spring Boot's own broker auto-configuration -------------------------------
+
+    @Test
+    void shouldCoexistWithSpringBootKafkaAutoConfiguration() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class, BugleAutoConfiguration.class))
+                .withPropertyValues("aegis.bugle.service-name=testApp", "aegis.bugle.broker-type=kafka")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(KafkaPublisher.class);
+                    // The application's KafkaTemplate is still Spring Boot's, not Aegis Bugle's
+                    assertThat(context.getBeanProvider(KafkaTemplate.class).getIfUnique())
+                            .isSameAs(context.getBean("kafkaTemplate"));
+                    assertThat(context).hasBean("bugleKafkaTemplate");
+                });
+    }
+
+    @Test
+    void shouldCoexistWithSpringBootRabbitAutoConfiguration() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(RabbitAutoConfiguration.class, BugleAutoConfiguration.class))
+                .withPropertyValues("aegis.bugle.service-name=testApp", "aegis.bugle.broker-type=rabbitmq")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(RabbitMqPublisher.class);
+                    // The application's RabbitTemplate and connection factory are still Spring Boot's
+                    assertThat(context.getBeanProvider(RabbitTemplate.class).getIfUnique())
+                            .isSameAs(context.getBean("rabbitTemplate"));
+                    assertThat(context.getBeanProvider(CachingConnectionFactory.class).getIfUnique())
+                            .isSameAs(context.getBean("rabbitConnectionFactory"));
+                    assertThat(context).hasBean("bugleRabbitTemplate");
+                });
+    }
+
+    @Test
+    void shouldCoexistWithSpringBootPulsarAutoConfiguration() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(PulsarAutoConfiguration.class, BugleAutoConfiguration.class))
+                .withPropertyValues("aegis.bugle.service-name=testApp", "aegis.bugle.broker-type=pulsar")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(PulsarPublisher.class);
+                    // The application's PulsarClient is still Spring Boot's
+                    assertThat(context.getBeanProvider(PulsarClient.class).getIfUnique())
+                            .isSameAs(context.getBean("pulsarClient"));
+                    assertThat(context).hasBean("buglePulsarClient");
                 });
     }
 }

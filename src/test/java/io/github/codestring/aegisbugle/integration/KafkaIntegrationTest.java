@@ -6,6 +6,7 @@ import io.github.codestring.aegisbugle.adapter.out.KafkaPublisher;
 import io.github.codestring.aegisbugle.application.core.model.AlertEvent;
 import io.github.codestring.aegisbugle.application.core.model.AlertSeverity;
 import io.github.codestring.aegisbugle.config.BugleAutoConfiguration;
+import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.*;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -120,6 +121,7 @@ class KafkaIntegrationTest {
     }
 
 
+    @Getter
     private static class TestMessage {
         private final String id;
         private final String content;

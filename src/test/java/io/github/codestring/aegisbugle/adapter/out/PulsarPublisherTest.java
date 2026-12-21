@@ -193,4 +193,19 @@ class PulsarPublisherTest {
     }
 
 
+
+    @Test
+    void shouldIgnoreRoutingKeyForGenericEvent() throws Exception {
+        String topic = "generic-topic";
+        when(pulsarClient.newProducer(any(Schema.class))).thenReturn(producerBuilder);
+        when(producerBuilder.topic(topic)).thenReturn(producerBuilder);
+        when(producerBuilder.create()).thenReturn(producer);
+        when(producer.send(any(byte[].class))).thenReturn(mock(MessageId.class));
+
+        pulsarPublisher.sendAlert(new TestEvent("test-id", "test-data"), topic, "ignored.routing.key");
+
+        verify(producerBuilder).topic(topic);
+        verify(producer).send(messageCaptor.capture());
+        assertThat(new String(messageCaptor.getValue())).contains("test-id");
+    }
 }

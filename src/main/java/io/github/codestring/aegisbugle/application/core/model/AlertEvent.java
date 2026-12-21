@@ -56,8 +56,8 @@ public class AlertEvent {
     }
 
     private String generateAlertId() throws BugleAlertException {
-        if(StringUtils.isEmpty(this.serviceName) || StringUtils.SPACE.equals(this.serviceName)) {
-            throw new BugleAlertException("");
+        if (StringUtils.isBlank(this.serviceName)) {
+            throw new BugleAlertException("Cannot generate alertId: serviceName (aegis.bugle.service-name) is not set");
         }
         return "alert-".concat(this.serviceName.concat("-")) + Instant.now().toEpochMilli() + "-" + System.nanoTime();
     }
